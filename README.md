@@ -3,6 +3,9 @@
 > [!IMPORTANT]
 > 本项目公告：**杜绝所有黄牛行为和程序买卖**，严禁用于倒卖、代抢牟利或任何商业用途。
 
+> [!WARNING]
+> **严禁未经授权在国内大型社群或平台传播本项目及相关内容**，包括但不限于小红书、B站、抖音、QQ群等。任何转载、转发、发布下载地址、源码、工具或使用授权信息的行为，均须事先获得项目方明确授权。若发现私自传播或宣发，项目可能会停止更新。
+
 CPPRush是一个专为AllCPP平台（AllCPP）设计的自动抢票工具，帮助用户在各类热门活动中更快速地抢到心仪的票。  
 
 ## 作者名下脚本
@@ -40,14 +43,10 @@ CPPRush是一个专为AllCPP平台（AllCPP）设计的自动抢票工具，帮�
 
 ### QQ群
 
-欢迎加入我们的QQ群进行交流讨论：
+即日起，QQ群实行严格审核入群。请先前往[入群申请页面](https://group.ahanszkmiku.cn/)填写申请表单，审核通过后再按通知加入QQ群；请勿直接传播群链接、二维码或群内资料。入群审核由人工处理，可能存在延迟，请耐心等待。严格审核措施未来可能解除，具体时间暂定，以项目方后续公告为准。
 
-- **CPPRush用户交流群**: [点击加入QQ群](https://qm.qq.com/cgi-bin/qm/qr?k=x_n3GbZ3MkF9NKGgn0gBFmuEEImLuj9x&jump_from=webapi&authKey=0LYhDS/TbWcBu2Jm2WWOXztCbclq91rFb6JmIpq3K8Q5/f1LDSRLondoECBG95n/)
-- **群号**: 1058459707
-
-- **群二维码**
-
-   <img src="https://img.cdn1.vip/i/69b15f854089f_1773232005.png" alt="QQ群二维码" width="150" height="150">
+- **入群申请**: [前往填写申请表单](https://group.ahanszkmiku.cn/)
+- **QQ群号（审核通过后使用）**: 1058459707
 
 
 
