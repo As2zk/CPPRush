@@ -20,8 +20,88 @@ env:
   PYTHON_VERSION: "3.11"
 
 jobs:
-  build:
-    name: Build ${{ matrix.label }}
+  build-seed:
+    name: Build and create release (Linux x64)
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.release_id }}
+    steps:
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: main
+          token: ${{ secrets.CPPRUSH_SOURCE_TOKEN }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf ccache
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install nuitka ordered-set zstandard
+
+      - name: Build Linux x64
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python build.py
+
+      - name: Rename Linux x64 executable
+        shell: bash
+        run: |
+          source_path="dist/CPPRush"
+          target_path="dist/CPPRush-linux-amd64"
+          if [ ! -f "$source_path" ]; then
+            echo "Build output not found: $source_path" >&2
+            exit 1
+          fi
+          mv "$source_path" "$target_path"
+          chmod +x "$target_path"
+
+      - name: Create distribution release
+        id: create_release
+        env:
+          RELEASE_URL: ${{ secrets.RELEASE_URL }}
+          RELEASE_API_KEY: ${{ secrets.RELEASE_API_KEY }}
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          RELEASE_CATEGORY: ${{ github.event.repository.name }}
+        shell: bash
+        run: |
+          if [ -z "$RELEASE_URL" ] || [ -z "$RELEASE_API_KEY" ]; then
+            echo "Missing RELEASE_URL or RELEASE_API_KEY secret" >&2
+            exit 1
+          fi
+
+          release_notes="Automated CPPRush release $RELEASE_VERSION. Download files from the distribution site.
+
+          下载地址：${RELEASE_URL%/}"
+
+          response=$(curl --fail-with-body --show-error --silent \
+            -X POST "${RELEASE_URL%/}/api/ci/releases" \
+            -H "X-API-Key: $RELEASE_API_KEY" \
+            -F "version=$RELEASE_VERSION" \
+            -F "title=$RELEASE_VERSION" \
+            -F "category=$RELEASE_CATEGORY" \
+            -F "notes=$release_notes" \
+            -F "files=@dist/CPPRush-linux-amd64")
+
+          release_id=$(printf '%s' "$response" | jq -er '.release.id')
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          echo "Created distribution release $release_id for $RELEASE_VERSION"
+
+  build-and-append:
+    name: Build and append ${{ matrix.label }}
+    needs: build-seed
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -35,10 +115,6 @@ jobs:
             runner: windows-11-arm
             artifact_name: CPPRush-windows-arm64.exe
             output_name: CPPRush.exe
-          - label: Linux x64
-            runner: ubuntu-latest
-            artifact_name: CPPRush-linux-amd64
-            output_name: CPPRush
           - label: Linux ARM64
             runner: ubuntu-24.04-arm
             artifact_name: CPPRush-linux-arm64
@@ -53,7 +129,7 @@ jobs:
             output_name: CPPRush
 
     steps:
-      - name: Checkout source
+      - name: Checkout private source
         uses: actions/checkout@v4
         with:
           repository: ${{ env.SOURCE_REPO }}
@@ -65,7 +141,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: "pip"
+          cache: pip
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
@@ -87,151 +163,71 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python build.py
 
-      - name: Rename release asset
+      - name: Rename executable
         shell: bash
         run: |
           source_path="dist/${{ matrix.output_name }}"
           target_path="dist/${{ matrix.artifact_name }}"
-
           if [ ! -f "$source_path" ]; then
             echo "Build output not found: $source_path" >&2
             exit 1
           fi
-
           if [ "$source_path" != "$target_path" ]; then
             mv "$source_path" "$target_path"
           fi
-
           if [ "${{ runner.os }}" != "Windows" ]; then
             chmod +x "$target_path"
           fi
 
-      - name: Stage executable in Actions cache
-        uses: actions/cache/save@v4
-        with:
-          path: dist/${{ matrix.artifact_name }}
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.artifact_name }}
-          enableCrossOsArchive: true
-
-  publish-release:
-    name: Publish release assets
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Restore Windows x64 build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-windows-amd64.exe
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-windows-amd64.exe
-          enableCrossOsArchive: true
-
-      - name: Restore Windows ARM64 build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-windows-arm64.exe
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-windows-arm64.exe
-          enableCrossOsArchive: true
-
-      - name: Restore Linux x64 build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-linux-amd64
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-linux-amd64
-          enableCrossOsArchive: true
-
-      - name: Restore Linux ARM64 build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-linux-arm64
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-linux-arm64
-          enableCrossOsArchive: true
-
-      - name: Restore macOS Intel build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-macos-amd64
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-macos-amd64
-          enableCrossOsArchive: true
-
-      - name: Restore macOS Apple Silicon build
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/CPPRush-macos-arm64
-          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-macos-arm64
-          enableCrossOsArchive: true
-
-      - name: Verify staged builds
-        shell: bash
-        run: |
-          files=(
-            dist/CPPRush-windows-amd64.exe
-            dist/CPPRush-windows-arm64.exe
-            dist/CPPRush-linux-amd64
-            dist/CPPRush-linux-arm64
-            dist/CPPRush-macos-amd64
-            dist/CPPRush-macos-arm64
-          )
-          for file in "${files[@]}"; do
-            if [ ! -s "$file" ]; then
-              echo "Missing cached build: $file" >&2
-              exit 1
-            fi
-          done
-
-      - name: Publish release to distribution API
+      - name: Append executable to distribution release
         env:
           RELEASE_URL: ${{ secrets.RELEASE_URL }}
           RELEASE_API_KEY: ${{ secrets.RELEASE_API_KEY }}
-          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
-          RELEASE_CATEGORY: ${{ github.event.repository.name }}
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.build-seed.outputs.release_id }}
         shell: bash
         run: |
-          if [ -z "$RELEASE_URL" ]; then
-            echo "Missing repository secret RELEASE_URL" >&2
+          if [ -z "$RELEASE_URL" ] || [ -z "$RELEASE_API_KEY" ] || [ -z "$RELEASE_ID" ]; then
+            echo "Missing RELEASE_URL, RELEASE_API_KEY, or RELEASE_ID" >&2
             exit 1
           fi
 
-          if [ -z "$RELEASE_API_KEY" ]; then
-            echo "Missing repository secret RELEASE_API_KEY" >&2
-            exit 1
-          fi
+          curl --fail-with-body --show-error --silent \
+            -X POST "${RELEASE_URL%/}/api/admin/releases/$RELEASE_ID/artifacts" \
+            -H "X-API-Key: $RELEASE_API_KEY" \
+            -F "files=@dist/${{ matrix.artifact_name }}"
 
-          RELEASE_TITLE="$RELEASE_VERSION"
+  publish-github-release:
+    name: Publish GitHub release notes
+    needs: [build-seed, build-and-append]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or update metadata-only GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          RELEASE_URL: ${{ secrets.RELEASE_URL }}
+        shell: bash
+        run: |
           release_notes="Automated CPPRush release $RELEASE_VERSION. Download files from the distribution site.
 
           下载地址：${RELEASE_URL%/}"
 
-          curl --fail-with-body --show-error --silent \
-            -X POST "${RELEASE_URL%/}/api/ci/releases" \
-            -H "X-API-Key: $RELEASE_API_KEY" \
-            -F "version=$RELEASE_VERSION" \
-            -F "title=$RELEASE_TITLE" \
-            -F "category=$RELEASE_CATEGORY" \
-            -F "notes=$release_notes" \
-            -F "files=@dist/CPPRush-windows-amd64.exe" \
-            -F "files=@dist/CPPRush-windows-arm64.exe" \
-            -F "files=@dist/CPPRush-linux-amd64" \
-            -F "files=@dist/CPPRush-linux-arm64" \
-            -F "files=@dist/CPPRush-macos-amd64" \
-            -F "files=@dist/CPPRush-macos-arm64"
-
           if gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$RELEASE_VERSION" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TITLE" \
+              --title "$RELEASE_VERSION" \
               --notes "$release_notes"
           else
             gh release create "$RELEASE_VERSION" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TITLE" \
+              --title "$RELEASE_VERSION" \
               --notes "$release_notes" \
               --latest
           fi
 
   summary:
     name: Release summary
-    needs: [build, publish-release]
+    needs: [build-seed, build-and-append, publish-github-release]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -242,6 +238,6 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Release version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
           echo "Category: ${{ github.event.repository.name }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Build result: ${{ needs.build.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Publish result: ${{ needs.publish-release.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "GitHub Release has no attached files; binaries are hosted by the distribution API." >> "$GITHUB_STEP_SUMMARY"
+          echo "Seed build result: ${{ needs.build-seed.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Other builds and uploads result: ${{ needs.build-and-append.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Release result: ${{ needs.publish-github-release.result }}" >> "$GITHUB_STEP_SUMMARY"
