@@ -106,23 +106,77 @@ jobs:
             chmod +x "$target_path"
           fi
 
-      - name: Upload executable artifact
-        uses: actions/upload-artifact@v4
+      - name: Stage executable in Actions cache
+        uses: actions/cache/save@v4
         with:
-          name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.artifact_name }}
-          if-no-files-found: error
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.artifact_name }}
+          enableCrossOsArchive: true
 
   publish-release:
     name: Publish release assets
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
+      - name: Restore Windows x64 build
+        uses: actions/cache/restore@v4
         with:
-          path: dist
-          merge-multiple: true
+          path: dist/CPPRush-windows-amd64.exe
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-windows-amd64.exe
+          enableCrossOsArchive: true
+
+      - name: Restore Windows ARM64 build
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/CPPRush-windows-arm64.exe
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-windows-arm64.exe
+          enableCrossOsArchive: true
+
+      - name: Restore Linux x64 build
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/CPPRush-linux-amd64
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-linux-amd64
+          enableCrossOsArchive: true
+
+      - name: Restore Linux ARM64 build
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/CPPRush-linux-arm64
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-linux-arm64
+          enableCrossOsArchive: true
+
+      - name: Restore macOS Intel build
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/CPPRush-macos-amd64
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-macos-amd64
+          enableCrossOsArchive: true
+
+      - name: Restore macOS Apple Silicon build
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/CPPRush-macos-arm64
+          key: cpprush-build-${{ github.run_id }}-${{ github.run_attempt }}-CPPRush-macos-arm64
+          enableCrossOsArchive: true
+
+      - name: Verify staged builds
+        shell: bash
+        run: |
+          files=(
+            dist/CPPRush-windows-amd64.exe
+            dist/CPPRush-windows-arm64.exe
+            dist/CPPRush-linux-amd64
+            dist/CPPRush-linux-arm64
+            dist/CPPRush-macos-amd64
+            dist/CPPRush-macos-arm64
+          )
+          for file in "${files[@]}"; do
+            if [ ! -s "$file" ]; then
+              echo "Missing cached build: $file" >&2
+              exit 1
+            fi
+          done
 
       - name: Publish release to distribution API
         env:
