@@ -48,7 +48,7 @@ jobs:
             artifact_name: CPPRush-macos-amd64
             output_name: CPPRush
           - label: macOS Apple Silicon
-            runner: macos-14
+            runner: macos-15
             artifact_name: CPPRush-macos-arm64
             output_name: CPPRush
 
