@@ -1,0 +1,188 @@
+name: Publish release
+
+"on":
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  PROJECT_NAME: CPPRush
+  SOURCE_REPO: Hanzzkj652/CPPRush-internal
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x64
+            runner: windows-latest
+            artifact_name: CPPRush-windows-amd64.exe
+            output_name: CPPRush.exe
+          - label: Windows ARM64
+            runner: windows-11-arm
+            artifact_name: CPPRush-windows-arm64.exe
+            output_name: CPPRush.exe
+          - label: Linux x64
+            runner: ubuntu-latest
+            artifact_name: CPPRush-linux-amd64
+            output_name: CPPRush
+          - label: Linux ARM64
+            runner: ubuntu-24.04-arm
+            artifact_name: CPPRush-linux-arm64
+            output_name: CPPRush
+          - label: macOS Intel
+            runner: macos-15-intel
+            artifact_name: CPPRush-macos-amd64
+            output_name: CPPRush
+          - label: macOS Apple Silicon
+            runner: macos-14
+            artifact_name: CPPRush-macos-arm64
+            output_name: CPPRush
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: main
+          token: ${{ secrets.CPPRUSH_SOURCE_TOKEN }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf ccache
+
+      - name: Install Python dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install nuitka ordered-set zstandard
+
+      - name: Build with Nuitka
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python build.py
+
+      - name: Rename release asset
+        shell: bash
+        run: |
+          source_path="dist/${{ matrix.output_name }}"
+          target_path="dist/${{ matrix.artifact_name }}"
+
+          if [ ! -f "$source_path" ]; then
+            echo "Build output not found: $source_path" >&2
+            exit 1
+          fi
+
+          if [ "$source_path" != "$target_path" ]; then
+            mv "$source_path" "$target_path"
+          fi
+
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            chmod +x "$target_path"
+          fi
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish release assets
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release to distribution API
+        env:
+          RELEASE_URL: ${{ secrets.RELEASE_URL }}
+          RELEASE_API_KEY: ${{ secrets.RELEASE_API_KEY }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_TITLE: ${{ github.ref_name }}
+          RELEASE_CATEGORY: ${{ github.event.repository.name }}
+          RELEASE_NOTES: Automated CPPRush release ${{ github.ref_name }}. Download files from the distribution site.
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [ -z "$RELEASE_URL" ]; then
+            echo "Missing repository secret RELEASE_URL" >&2
+            exit 1
+          fi
+
+          if [ -z "$RELEASE_API_KEY" ]; then
+            echo "Missing repository secret RELEASE_API_KEY" >&2
+            exit 1
+          fi
+
+          release_notes="$RELEASE_NOTES
+
+          下载地址：${RELEASE_URL%/}"
+
+          curl --fail-with-body --show-error --silent \
+            -X POST "${RELEASE_URL%/}/api/ci/releases" \
+            -H "X-API-Key: $RELEASE_API_KEY" \
+            -F "version=$RELEASE_VERSION" \
+            -F "title=$RELEASE_TITLE" \
+            -F "category=$RELEASE_CATEGORY" \
+            -F "notes=$release_notes" \
+            -F "files=@dist/CPPRush-windows-amd64.exe" \
+            -F "files=@dist/CPPRush-windows-arm64.exe" \
+            -F "files=@dist/CPPRush-linux-amd64" \
+            -F "files=@dist/CPPRush-linux-arm64" \
+            -F "files=@dist/CPPRush-macos-amd64" \
+            -F "files=@dist/CPPRush-macos-arm64"
+
+          if gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes "$release_notes"
+          else
+            gh release create "$RELEASE_VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TITLE" \
+              --notes "$release_notes" \
+              --latest
+          fi
+
+  summary:
+    name: Release summary
+    needs: [build, publish-release]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Write summary
+        shell: bash
+        run: |
+          echo "# $PROJECT_NAME Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release tag: ${{ github.ref_name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Category: ${{ github.event.repository.name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Build result: ${{ needs.build.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Publish result: ${{ needs.publish-release.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Release has no attached files; binaries are hosted by the distribution API." >> "$GITHUB_STEP_SUMMARY"
